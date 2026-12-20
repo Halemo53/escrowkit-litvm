@@ -1,0 +1,8 @@
+{
+  "name": "EscrowKit",
+  "description": "Developer-facing escrow infrastructure layer for LitVM (Litecoin zkRollup) — deploy, preview, and integrate trust-minimized zkLTC escrow contracts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
