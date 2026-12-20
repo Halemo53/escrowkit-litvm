@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ExternalLink,
   Plus,
+  Receipt,
   RefreshCw,
   Rocket,
   Trash2,
@@ -26,6 +27,7 @@ import {
   ZERO_ADDRESS,
 } from '@/lib/litvm';
 import { CopyableAddress } from './CopyableAddress';
+import { EscrowReceiptModal } from './EscrowReceiptModal';
 import { getDisplayStatus, StatusBadge, type DisplayEscrowStatus } from './StatusBadge';
 import { useToast } from './ToastContext';
 
@@ -116,6 +118,7 @@ export function MyEscrowsView({
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [resolveBpsMap, setResolveBpsMap] = useState<Record<string, number>>({});
+  const [receiptEscrow, setReceiptEscrow] = useState<StoredEscrow | null>(null);
 
   // Import existing contract
   const [showImport, setShowImport] = useState(false);
@@ -663,6 +666,14 @@ export function MyEscrowsView({
                                     </div>
 
                                     <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setReceiptEscrow(escrow)}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#F5F5F7] hover:text-[#C6F432] bg-[#141416] border border-white/[0.08] hover:border-white/[0.16] rounded-md transition-colors cursor-pointer"
+                                      >
+                                        <Receipt className="w-3.5 h-3.5 text-[#C6F432]" />
+                                        Receipt
+                                      </button>
                                       {!escrow.isDemo && (
                                         <button
                                           type="button"
@@ -873,6 +884,9 @@ export function MyEscrowsView({
           </div>
         )}
       </div>
+
+      {/* Shareable Receipt Modal */}
+      <EscrowReceiptModal escrow={receiptEscrow} onClose={() => setReceiptEscrow(null)} />
     </div>
   );
 }

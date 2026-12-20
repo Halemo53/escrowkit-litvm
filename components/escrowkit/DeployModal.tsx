@@ -57,6 +57,16 @@ export function DeployModal({
   const [deployedAddress, setDeployedAddress] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [label, setLabel] = useState<string>(draft.label || '');
+  const [prevOpen, setPrevOpen] = useState<boolean>(open);
+  const [prevDraftLabel, setPrevDraftLabel] = useState<string>(draft.label || '');
+
+  if (open !== prevOpen || (draft.label || '') !== prevDraftLabel) {
+    setPrevOpen(open);
+    setPrevDraftLabel(draft.label || '');
+    if (open) {
+      setLabel(draft.label || '');
+    }
+  }
 
   const meta = getTemplateMeta(draft.templateId);
 

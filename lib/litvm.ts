@@ -145,11 +145,23 @@ export function explorerAddressUrl(address: string): string {
 
 export interface EthereumProvider {
   isMetaMask?: boolean;
+  isRabby?: boolean;
+  isCoinbaseWallet?: boolean;
   isPhantom?: boolean;
   providers?: EthereumProvider[];
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   on?: (event: string, handler: (...args: unknown[]) => void) => void;
   removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
+}
+
+export interface DetectedWallet {
+  id: string;
+  name: string;
+  rdns: string;
+  icon?: string;
+  installed: boolean;
+  provider?: EthereumProvider;
+  kind: 'metamask' | 'rabby' | 'coinbase' | 'other';
 }
 
 interface EIP6963ProviderInfo {
@@ -173,6 +185,11 @@ declare global {
 }
 
 const eip6963Providers = new Map<string, { info: EIP6963ProviderInfo; provider: EthereumProvider }>();
+let preferredWalletProvider: EthereumProvider | null = null;
+
+export function setPreferredWalletProvider(provider: EthereumProvider | null): void {
+  preferredWalletProvider = provider;
+}
 
 export function initWalletDiscovery(onChange?: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -196,8 +213,136 @@ export function initWalletDiscovery(onChange?: () => void): () => void {
   };
 }
 
+function classifyWallet(name: string, rdns: string, p?: EthereumProvider): DetectedWallet['kind'] {
+  const lower = `${name} ${rdns}`.toLowerCase();
+  if (p?.isRabby || lower.includes('rabby')) return 'rabby';
+  if (p?.isCoinbaseWallet || lower.includes('coinbase')) return 'coinbase';
+  if ((p?.isMetaMask && !p?.isPhantom) || lower.includes('metamask')) return 'metamask';
+  return 'other';
+}
+
+export function listDetectedWallets(): DetectedWallet[] {
+  const found: DetectedWallet[] = [];
+  const seenKinds = new Set<string>();
+
+  if (typeof window !== 'undefined') {
+    // 1. EIP-6963 announced providers (cleanest multi-wallet detection)
+    for (const entry of eip6963Providers.values()) {
+      const kind = classifyWallet(entry.info.name, entry.info.rdns, entry.provider);
+      found.push({
+        id: entry.info.uuid,
+        name: entry.info.name,
+        rdns: entry.info.rdns,
+        icon: entry.info.icon,
+        installed: true,
+        provider: entry.provider,
+        kind,
+      });
+      seenKinds.add(kind);
+    }
+
+    // 2. Fallback to window.ethereum / window.ethereum.providers
+    try {
+      const injected = window.ethereum;
+      const legacyList = injected
+        ? Array.isArray(injected.providers) && injected.providers.length > 0
+          ? injected.providers
+          : [injected]
+        : [];
+
+      legacyList.forEach((p, idx) => {
+        const kind = classifyWallet('', '', p);
+        if (seenKinds.has(kind) && kind !== 'other') return;
+        const name =
+          kind === 'rabby'
+            ? 'Rabby Wallet'
+            : kind === 'coinbase'
+              ? 'Coinbase Wallet'
+              : kind === 'metamask'
+                ? 'MetaMask'
+                : p.isPhantom
+                  ? 'Phantom'
+                  : `Injected Wallet #${idx + 1}`;
+        found.push({
+          id: `legacy-${kind}-${idx}`,
+          name,
+          rdns: `legacy.${kind}`,
+          installed: true,
+          provider: p,
+          kind,
+        });
+        seenKinds.add(kind);
+      });
+    } catch {
+      // Ignore throwing extension getters
+    }
+  }
+
+  // Ensure MetaMask, Rabby, and Coinbase Wallet always appear in the selector
+  const defaults: { kind: DetectedWallet['kind']; name: string; rdns: string }[] = [
+    { kind: 'metamask', name: 'MetaMask', rdns: 'io.metamask' },
+    { kind: 'rabby', name: 'Rabby Wallet', rdns: 'io.rabby' },
+    { kind: 'coinbase', name: 'Coinbase Wallet', rdns: 'com.coinbase.wallet' },
+  ];
+
+  for (const def of defaults) {
+    if (!seenKinds.has(def.kind)) {
+      found.push({
+        id: `missing-${def.kind}`,
+        name: def.name,
+        rdns: def.rdns,
+        installed: false,
+        kind: def.kind,
+      });
+    }
+  }
+
+  return found;
+}
+
+export async function pingLitVMRpc(): Promise<{
+  reachable: boolean;
+  blockNumber: number | null;
+  latencyMs: number;
+}> {
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  try {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(LITVM_NETWORK.rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_blockNumber', params: [], id: 1 }),
+      signal: controller.signal,
+    });
+    window.clearTimeout(timeout);
+    const latencyMs = Math.max(
+      1,
+      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start)
+    );
+    if (!res.ok) return { reachable: false, blockNumber: null, latencyMs };
+    const data = (await res.json()) as { result?: string };
+    const blockNumber = data?.result ? parseInt(data.result, 16) : null;
+    return {
+      reachable: typeof blockNumber === 'number' && Number.isFinite(blockNumber),
+      blockNumber,
+      latencyMs,
+    };
+  } catch {
+    const latencyMs = Math.max(
+      1,
+      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start)
+    );
+    return { reachable: false, blockNumber: null, latencyMs };
+  }
+}
+
 export function getEthereumProvider(): EthereumProvider | null {
   if (typeof window === 'undefined') return null;
+
+  if (preferredWalletProvider) {
+    return preferredWalletProvider;
+  }
 
   // Prefer EIP-6963 announced providers to avoid window.ethereum collisions
   if (eip6963Providers.size > 0) {

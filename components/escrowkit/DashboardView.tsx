@@ -9,6 +9,7 @@ import {
   Code2,
   Copy,
   Plus,
+  Receipt,
   Rocket,
   Trash2,
   TrendingUp,
@@ -24,6 +25,7 @@ import { type StoredEscrow, ZERO_ADDRESS } from '@/lib/litvm';
 import { CopyableAddress } from './CopyableAddress';
 import { EscrowSlideOver } from './EscrowSlideOver';
 import { FundFlowDiagram, type SimulationScenario } from './FundFlowDiagram';
+import { MilestoneBuilder } from './MilestoneBuilder';
 import { StatusBadge } from './StatusBadge';
 import { useToast } from './ToastContext';
 
@@ -34,6 +36,7 @@ interface DashboardViewProps {
   escrows: StoredEscrow[];
   onOpenDeploy: () => void;
   onManageEscrow: (escrowId: string) => void;
+  onOpenReceipt?: (escrow: StoredEscrow) => void;
 }
 
 const SAMPLE_PAYER = '0x4E8a2F19cD7301b95A2e48c7B31D9E60F12a8C44';
@@ -47,6 +50,7 @@ export function DashboardView({
   escrows,
   onOpenDeploy,
   onManageEscrow,
+  onOpenReceipt,
 }: DashboardViewProps) {
   const { pushToast } = useToast();
   const [scenario, setScenario] = useState<SimulationScenario>('happy');
@@ -228,8 +232,22 @@ export function DashboardView({
           </button>
           <button
             type="button"
-            onClick={onOpenDeploy}
-            className="inline-flex items-center gap-2 px-4 min-h-[40px] text-[13px] font-semibold text-[#0A0A0B] bg-[#C6F432] hover:bg-[#d4fa55] active:scale-[0.99] rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              if (validation.milestoneError) {
+                pushToast({
+                  variant: 'error',
+                  title: 'Invalid milestone split',
+                  description: validation.milestoneError,
+                });
+                return;
+              }
+              onOpenDeploy();
+            }}
+            className={`inline-flex items-center gap-2 px-4 min-h-[40px] text-[13px] font-semibold rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer ${
+              validation.milestoneError
+                ? 'bg-[#C6F432]/40 text-[#0A0A0B]/70'
+                : 'text-[#0A0A0B] bg-[#C6F432] hover:bg-[#d4fa55] active:scale-[0.99]'
+            }`}
           >
             <Rocket className="w-3.5 h-3.5" />
             Deploy to LitVM
@@ -321,6 +339,9 @@ export function DashboardView({
           </svg>
         </div>
       </div>
+
+      {/* Interactive Milestone Builder */}
+      <MilestoneBuilder draft={draft} onChangeDraft={onChangeDraft} />
 
       {/* Main Two-Column Area: Left Config Form | Right Fund Flow + SDK Snippet */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -738,13 +759,25 @@ export function DashboardView({
                     <StatusBadge escrow={escrow} />
                   </td>
                   <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setSlideOverEscrow(escrow)}
-                      className="px-3 py-1.5 text-xs font-medium text-[#F5F5F7] bg-[#1C1C1F] hover:bg-white/[0.12] border border-white/[0.08] hover:border-white/[0.16] rounded-md transition-colors cursor-pointer"
-                    >
-                      View
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      {onOpenReceipt && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenReceipt(escrow)}
+                          aria-label={`View receipt for ${escrow.label}`}
+                          className="p-1.5 text-[#A1A1AA] hover:text-[#C6F432] bg-[#1C1C1F] hover:bg-white/[0.12] border border-white/[0.08] rounded-md transition-colors cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSlideOverEscrow(escrow)}
+                        className="px-3 py-1.5 text-xs font-medium text-[#F5F5F7] bg-[#1C1C1F] hover:bg-white/[0.12] border border-white/[0.08] hover:border-white/[0.16] rounded-md transition-colors cursor-pointer"
+                      >
+                        View
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -758,6 +791,7 @@ export function DashboardView({
         escrow={slideOverEscrow}
         onClose={() => setSlideOverEscrow(null)}
         onOpenInMyEscrows={onManageEscrow}
+        onViewReceipt={onOpenReceipt}
       />
     </div>
   );

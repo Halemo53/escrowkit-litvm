@@ -5,11 +5,15 @@ import { ethers } from 'ethers';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  BarChart3,
   Bot,
+  ChevronDown,
   ExternalLink,
   FileCode2,
   FolderKanban,
   LayoutDashboard,
+  RefreshCw,
+  Terminal,
   Wallet,
   X,
 } from 'lucide-react';
@@ -23,24 +27,37 @@ import {
   formatReadableError,
   getEthereumProvider,
   initWalletDiscovery,
+  listDetectedWallets,
   LITVM_NETWORK,
   loadStoredEscrows,
   saveStoredEscrows,
   SEED_DEMO_ESCROWS,
+  setPreferredWalletProvider,
   switchOrAddLitVMNetwork,
+  type DetectedWallet,
   type StoredEscrow,
 } from '@/lib/litvm';
 import { AiAssistantView } from './AiAssistantView';
+import { AnalyticsView } from './AnalyticsView';
 import { CopyableAddress } from './CopyableAddress';
 import { DashboardView } from './DashboardView';
 import { DeployModal } from './DeployModal';
+import { DevelopersView } from './DevelopersView';
 import { EscrowGateLogo } from './EscrowGateLogo';
+import { EscrowReceiptModal } from './EscrowReceiptModal';
 import { Identicon } from './Identicon';
 import { MyEscrowsView } from './MyEscrowsView';
 import { TemplatesView } from './TemplatesView';
 import { ToastProvider, useToast } from './ToastContext';
+import { WalletPickerModal } from './WalletPickerModal';
 
-type NavTab = 'templates' | 'dashboard' | 'assistant' | 'escrows';
+type NavTab =
+  | 'templates'
+  | 'dashboard'
+  | 'assistant'
+  | 'escrows'
+  | 'analytics'
+  | 'developers';
 
 function defaultDeadlineIso(daysFromNow = 14): string {
   const dt = new Date(Date.now() + daysFromNow * 86400 * 1000);
@@ -67,8 +84,10 @@ const INITIAL_DRAFT: EscrowConfigDraft = {
 const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; icon: typeof FileCode2 }[] = [
   { id: 'templates', label: 'Templates', shortLabel: 'Templates', icon: FileCode2 },
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
-  { id: 'assistant', label: 'AI Assistant', shortLabel: 'AI Terms', icon: Bot },
+  { id: 'assistant', label: 'AI Assistant', shortLabel: 'AI', icon: Bot },
   { id: 'escrows', label: 'My Escrows', shortLabel: 'Escrows', icon: FolderKanban },
+  { id: 'analytics', label: 'Analytics', shortLabel: 'Analytics', icon: BarChart3 },
+  { id: 'developers', label: 'Developers', shortLabel: 'Docs', icon: Terminal },
 ];
 
 function EscrowKitWorkspace() {
@@ -77,15 +96,20 @@ function EscrowKitWorkspace() {
   const [activeTab, setActiveTab] = useState<NavTab>('templates');
   const [bannerVisible, setBannerVisible] = useState(true);
 
-  // Wallet state
+  // Wallet & network switcher state
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletChainId, setWalletChainId] = useState<number | null>(null);
   const [walletBalance, setWalletBalance] = useState<string | null>(null);
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
+  const [detectedWallets, setDetectedWallets] = useState<DetectedWallet[]>([]);
+  const [connectingWalletId, setConnectingWalletId] = useState<string | null>(null);
+  const [networkMenuOpen, setNetworkMenuOpen] = useState(false);
 
-  // Shared draft, deploy modal & escrows store
+  // Shared draft, deploy modal, receipt modal & escrows store
   const [draft, setDraft] = useState<EscrowConfigDraft>(INITIAL_DRAFT);
   const [deployOpen, setDeployOpen] = useState(false);
+  const [receiptEscrow, setReceiptEscrow] = useState<StoredEscrow | null>(null);
   const [escrows, setEscrows] = useState<StoredEscrow[]>(SEED_DEMO_ESCROWS);
   const [selectedEscrowId, setSelectedEscrowId] = useState<string | null>(SEED_DEMO_ESCROWS[0].id);
 
@@ -156,10 +180,20 @@ function EscrowKitWorkspace() {
       void sync(boundProvider);
     };
 
+    const refreshWallets = () => {
+      if (!cancelled) {
+        setDetectedWallets(listDetectedWallets());
+      }
+    };
+
     const stopDiscovery = initWalletDiscovery(() => {
-      if (!cancelled) attachListeners();
+      if (!cancelled) {
+        refreshWallets();
+        attachListeners();
+      }
     });
 
+    void Promise.resolve().then(refreshWallets);
     attachListeners();
 
     return () => {
@@ -217,9 +251,29 @@ function EscrowKitWorkspace() {
     }
   };
 
+  const handleConnectSpecificWallet = async (wallet: DetectedWallet) => {
+    if (!wallet.provider) return;
+    setConnectingWalletId(wallet.id);
+    setPreferredWalletProvider(wallet.provider);
+    try {
+      const addr = await handleConnectWallet();
+      if (addr) {
+        setWalletPickerOpen(false);
+      }
+    } finally {
+      setConnectingWalletId(null);
+    }
+  };
+
+  const handleOpenWalletPicker = () => {
+    setDetectedWallets(listDetectedWallets());
+    setWalletPickerOpen(true);
+  };
+
   const handleSwitchNetwork = async () => {
     const eth = getEthereumProvider();
     if (!eth) return;
+    setNetworkMenuOpen(false);
     try {
       await switchOrAddLitVMNetwork(eth);
       const chainHex = (await eth.request({ method: 'eth_chainId' })) as string;
@@ -238,7 +292,10 @@ function EscrowKitWorkspace() {
     }
   };
 
-  const handleDeployTemplate = (templateId: EscrowTemplateId) => {
+  const handleDeployTemplate = (
+    templateId: EscrowTemplateId,
+    overrides?: Partial<EscrowConfigDraft>
+  ) => {
     const meta = getTemplateMeta(templateId);
     setDraft((prev) => ({
       ...prev,
@@ -247,11 +304,15 @@ function EscrowKitWorkspace() {
       arbiterFeeBps: meta.requiresArbiter
         ? prev.arbiterFeeBps || meta.defaultArbiterFeeBps
         : 0,
+      ...overrides,
     }));
     setDeployOpen(true);
   };
 
-  const handlePreviewTemplate = (templateId: EscrowTemplateId) => {
+  const handlePreviewTemplate = (
+    templateId: EscrowTemplateId,
+    overrides?: Partial<EscrowConfigDraft>
+  ) => {
     const meta = getTemplateMeta(templateId);
     setDraft((prev) => ({
       ...prev,
@@ -259,6 +320,7 @@ function EscrowKitWorkspace() {
       arbiterFeeBps: meta.requiresArbiter
         ? prev.arbiterFeeBps || meta.defaultArbiterFeeBps
         : 0,
+      ...overrides,
     }));
     setActiveTab('dashboard');
   };
@@ -355,6 +417,29 @@ function EscrowKitWorkspace() {
               className="p-1 text-[#F59E0B]/70 hover:text-[#F59E0B] rounded transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Prominent Wrong Network Warning Banner */}
+      {isWrongNetwork && (
+        <div className="bg-[#EF4444]/12 border-b border-[#EF4444]/30 px-4 py-2 text-xs">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#FCA5A5]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
+              <span className="font-medium">
+                Wallet connected to Chain {walletChainId}. Switch to {LITVM_NETWORK.name} (Chain{' '}
+                {LITVM_NETWORK.chainId}) to deploy and manage escrows.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSwitchNetwork()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#EF4444] hover:bg-[#dc2626] text-white font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Switch to LitVM LiteForge
             </button>
           </div>
         </div>
@@ -472,37 +557,106 @@ function EscrowKitWorkspace() {
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (isWrongNetwork) void handleSwitchNetwork();
-                }}
-                disabled={!isWrongNetwork}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono border transition-colors whitespace-nowrap ${
-                  isWrongNetwork
-                    ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B] hover:bg-[#F59E0B]/15 cursor-pointer'
-                    : 'bg-[#141416] border-white/[0.08] text-[#A1A1AA] cursor-default'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    isConnectedLitVM
-                      ? 'bg-[#22C55E]'
-                      : isWrongNetwork
-                        ? 'bg-[#F59E0B]'
-                        : 'bg-[#71717A]'
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNetworkMenuOpen((v) => !v)}
+                  aria-expanded={networkMenuOpen}
+                  aria-haspopup="menu"
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono border transition-colors whitespace-nowrap cursor-pointer ${
+                    isWrongNetwork
+                      ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B] hover:bg-[#F59E0B]/15'
+                      : 'bg-[#141416] border-white/[0.08] hover:border-white/[0.16] text-[#A1A1AA] hover:text-[#F5F5F7]'
                   }`}
-                />
-                <span className="hidden sm:inline">
-                  {isWrongNetwork
-                    ? `Wrong Network · Switch to Chain ${LITVM_NETWORK.chainId}`
-                    : `${LITVM_NETWORK.name} · Chain ${LITVM_NETWORK.chainId}`}
-                </span>
-                <span className="sm:hidden">
-                  {isWrongNetwork ? `Switch 4441` : `Chain 4441`}
-                </span>
-              </button>
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isConnectedLitVM
+                        ? 'bg-[#22C55E]'
+                        : isWrongNetwork
+                          ? 'bg-[#F59E0B]'
+                          : 'bg-[#71717A]'
+                    }`}
+                  />
+                  <span className="hidden sm:inline">
+                    {isWrongNetwork
+                      ? `Wrong Network · Chain ${walletChainId}`
+                      : `${LITVM_NETWORK.name} (Testnet) · Chain ${LITVM_NETWORK.chainId}`}
+                  </span>
+                  <span className="sm:hidden">
+                    {isWrongNetwork ? `Switch 4441` : `Chain 4441`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      networkMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {networkMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setNetworkMenuOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div
+                      role="menu"
+                      className="absolute left-0 mt-2 w-64 rounded-lg border border-white/[0.12] bg-[#141416] shadow-2xl p-1.5 z-40 text-xs"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleSwitchNetwork()}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md hover:bg-[#1C1C1F] text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              isConnectedLitVM ? 'bg-[#22C55E]' : 'bg-[#C6F432]'
+                            }`}
+                          />
+                          <div>
+                            <div className="text-[#F5F5F7] font-medium">
+                              {LITVM_NETWORK.name} (Testnet)
+                            </div>
+                            <div className="font-mono text-[11px] text-[#71717A]">
+                              Chain {LITVM_NETWORK.chainId} · {LITVM_NETWORK.currencySymbol}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono text-[#C6F432]">
+                          {isConnectedLitVM ? 'Active' : 'Switch'}
+                        </span>
+                      </button>
+
+                      <div className="my-1 border-t border-white/[0.08]" />
+
+                      <a
+                        href={LITVM_NETWORK.explorerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setNetworkMenuOpen(false)}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-md text-[#A1A1AA] hover:text-[#F5F5F7] hover:bg-[#1C1C1F]"
+                      >
+                        <span>Block Explorer</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <a
+                        href={LITVM_NETWORK.faucetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setNetworkMenuOpen(false)}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-md text-[#A1A1AA] hover:text-[#F5F5F7] hover:bg-[#1C1C1F]"
+                      >
+                        <span>zkLTC Testnet Faucet</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Right: Connected Wallet with Identicon or Connect CTA */}
@@ -527,7 +681,7 @@ function EscrowKitWorkspace() {
                 <button
                   type="button"
                   disabled={walletConnecting}
-                  onClick={() => void handleConnectWallet()}
+                  onClick={handleOpenWalletPicker}
                   className="inline-flex items-center gap-2 px-4 min-h-[40px] md:min-h-[36px] text-[13px] font-semibold text-[#0A0A0B] bg-[#C6F432] hover:bg-[#d4fa55] active:scale-[0.99] disabled:opacity-50 rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer"
                 >
                   <Wallet className="w-3.5 h-3.5" />
@@ -565,6 +719,7 @@ function EscrowKitWorkspace() {
                         setSelectedEscrowId(id);
                         setActiveTab('escrows');
                       }}
+                      onOpenReceipt={(escrow) => setReceiptEscrow(escrow)}
                     />
                   )}
                   {activeTab === 'assistant' && (
@@ -583,6 +738,8 @@ function EscrowKitWorkspace() {
                       connectedAddress={walletAddress}
                     />
                   )}
+                  {activeTab === 'analytics' && <AnalyticsView escrows={escrows} />}
+                  {activeTab === 'developers' && <DevelopersView />}
                 </motion.div>
               </AnimatePresence>
             </div>
@@ -593,9 +750,9 @@ function EscrowKitWorkspace() {
       {/* Mobile Bottom Tab Bar (<768px) — min 44px touch targets */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0A0A0B]/95 backdrop-blur-md border-t border-white/[0.08] px-2 py-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0A0A0B]/95 backdrop-blur-md border-t border-white/[0.08] px-1 py-1"
       >
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-6 gap-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -605,16 +762,16 @@ function EscrowKitWorkspace() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer px-0.5 ${
                   active ? 'text-[#C6F432] bg-[#141416]' : 'text-[#A1A1AA]'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 ${
+                  className={`w-4 h-4 shrink-0 ${
                     active && item.id === 'assistant' ? 'text-[#8B5CF6]' : ''
                   }`}
                 />
-                <span className="truncate">{item.shortLabel}</span>
+                <span className="truncate max-w-full">{item.shortLabel}</span>
               </button>
             );
           })}
@@ -631,6 +788,18 @@ function EscrowKitWorkspace() {
         onConnectWallet={handleConnectWallet}
         onDeployed={handleAddEscrow}
       />
+
+      {/* Multi-Wallet Picker Modal (EIP-6963) */}
+      <WalletPickerModal
+        open={walletPickerOpen}
+        wallets={detectedWallets}
+        connectingId={connectingWalletId}
+        onClose={() => setWalletPickerOpen(false)}
+        onSelectWallet={(wallet) => void handleConnectSpecificWallet(wallet)}
+      />
+
+      {/* Escrow Receipt Modal (from Dashboard / Slide-Over) */}
+      <EscrowReceiptModal escrow={receiptEscrow} onClose={() => setReceiptEscrow(null)} />
     </div>
   );
 }

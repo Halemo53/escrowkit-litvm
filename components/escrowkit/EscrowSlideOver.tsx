@@ -1,7 +1,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpRight, CheckCircle2, Clock, ExternalLink, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Clock, ExternalLink, Receipt, X } from 'lucide-react';
 import { getTemplateMeta } from '@/lib/contracts/templates';
 import { explorerAddressUrl, explorerTxUrl, type StoredEscrow, ZERO_ADDRESS } from '@/lib/litvm';
 import { CopyableAddress } from './CopyableAddress';
@@ -11,12 +11,14 @@ interface EscrowSlideOverProps {
   escrow: StoredEscrow | null;
   onClose: () => void;
   onOpenInMyEscrows: (id: string) => void;
+  onViewReceipt?: (escrow: StoredEscrow) => void;
 }
 
 export function EscrowSlideOver({
   escrow,
   onClose,
   onOpenInMyEscrows,
+  onViewReceipt,
 }: EscrowSlideOverProps) {
   return (
     <AnimatePresence>
@@ -194,25 +196,42 @@ export function EscrowSlideOver({
             </div>
 
             {/* Footer */}
-            <div className="p-5 border-t border-white/[0.08] bg-[#0A0A0B] flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-[13px] font-medium text-[#A1A1AA] hover:text-[#F5F5F7] cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenInMyEscrows(escrow.id);
-                  onClose();
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold text-[#0A0A0B] bg-[#C6F432] hover:bg-[#d4fa55] rounded-md transition-colors cursor-pointer"
-              >
-                Manage Actions
-                <ArrowUpRight className="w-4 h-4" />
-              </button>
+            <div className="p-5 border-t border-white/[0.08] bg-[#0A0A0B] flex flex-wrap items-center justify-between gap-2.5">
+              {onViewReceipt ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onViewReceipt(escrow);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-medium text-[#F5F5F7] bg-[#1C1C1F] hover:bg-white/[0.1] border border-white/[0.08] rounded-md transition-colors cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5 text-[#C6F432]" />
+                  Receipt
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 text-[13px] font-medium text-[#A1A1AA] hover:text-[#F5F5F7] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenInMyEscrows(escrow.id);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold text-[#0A0A0B] bg-[#C6F432] hover:bg-[#d4fa55] rounded-md transition-colors cursor-pointer"
+                >
+                  Manage Actions
+                  <ArrowUpRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </motion.aside>
         </div>
